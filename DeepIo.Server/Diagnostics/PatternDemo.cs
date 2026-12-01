@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using DeepIo.Server.Ai;
 using DeepIo.Server.Builders;
 using DeepIo.Server.Commands;
 using DeepIo.Server.Combat;
@@ -28,6 +29,8 @@ public static class PatternDemo
         _checks = 0;
         var assembler = new TankAssembler();
         DemonstratePrototype(assembler);
+        DemonstratePrototypeProxies(assembler);
+        DemonstrateTankSources(assembler);
         DemonstrateState(assembler);
         DemonstrateInterpreter(assembler);
         DemonstrateSnapshots(assembler);
@@ -35,6 +38,71 @@ public static class PatternDemo
         DemonstrateUpgradeUndo(assembler);
         Console.WriteLine();
         Console.WriteLine($"All {_checks} checks passed.");
+    }
+
+    private static void DemonstratePrototypeProxies(TankAssembler assembler)
+    {
+        Console.WriteLine("PROXY: delayed creation, deep-copy protection and clone counting");
+        int builds = 0;
+        Tank Build()
+        {
+            builds++;
+            return assembler.AssembleBot(0, "", "Template", TankArchetype.Basic, Vector2.Zero);
+        }
+
+        IPrototype<Tank> delayed = new LazyTankPrototype(Build);
+        Check(builds == 0, "An unused proxy has no template");
+        Tank first = delayed.Clone();
+        Tank second = delayed.Clone();
+        Check(builds == 1 && !ReferenceEquals(first.Stats, second.Stats),
+            "Two spawns share one template and receive independent stats");
+
+        IPrototype<Tank> guarded = new ProtectedTankPrototype(first);
+        bool denied = false;
+        try { guarded.Clone(CopyDepth.Shallow); }
+        catch (InvalidOperationException) { denied = true; }
+        Check(denied && !ReferenceEquals(first.Stats, guarded.Clone().Stats),
+            "The protection proxy rejects shallow copies and permits deep copies");
+
+        var counted = new CountingTankPrototype(first);
+        IPrototype<Tank> subject = counted;
+        subject.Clone();
+        Tank shallow = subject.Clone(CopyDepth.Shallow);
+        Check(counted.Copies == 2 && ReferenceEquals(shallow.Stats, first.Stats),
+            "The counting proxy records successful calls and forwards the requested depth");
+    }
+
+    private static void DemonstrateTankSources(TankAssembler assembler)
+    {
+        Console.WriteLine("ITERATOR: reading tanks one at a time");
+        Tank player = assembler.Assemble(1, "p", "Player", TankArchetype.Basic, Vector2.Zero);
+        Tank bot = assembler.AssembleBot(2, "b", "Bot", TankArchetype.Basic, Vector2.Zero);
+        Bullet bullet = Bullet.FromSpec(3, player, 0f);
+        var arena = new ArenaTanks(new Dictionary<int, Entity> { [1] = player, [3] = bullet, [2] = bot });
+        var bots = new BotTanks([new BotBrain(bot, new Random(1))]);
+
+        static string ReadNames(TankSource source)
+        {
+            using IEnumerator<Tank> cursor = source.GetEnumerator();
+            var names = new List<string>();
+            while (cursor.MoveNext()) names.Add(cursor.Current.Name);
+            string result = string.Join(", ", names);
+            Console.WriteLine($"  {source.GetType().Name}: [{result}]");
+            return result;
+        }
+
+        Check(ReadNames(arena) == "Player, Bot", "Arena traversal skips the bullet between the tanks");
+        Check(ReadNames(bots) == "Bot", "Bot traversal yields the tank controlled by each brain");
+        Check(ReadNames(arena) == "Player, Bot", "Reading the arena leaves its entities in place");
+
+        var joins = new PendingTankJoins();
+        joins.Enqueue(player);
+        joins.Enqueue(bot);
+        using (var unopened = joins.GetEnumerator()) { } // No MoveNext, so neither join is claimed.
+        using (var cursor = joins.GetEnumerator())
+            Check(cursor.MoveNext() && cursor.Current == player, "The first step claims the oldest join");
+        Check(ReadNames(joins) == "Bot", "Ending iteration early leaves the next player queued");
+        Check(ReadNames(joins) == "", "A fully drained queue yields no duplicates");
     }
 
     private static void DemonstrateSnapshots(TankAssembler assembler)

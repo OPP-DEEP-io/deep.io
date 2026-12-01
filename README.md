@@ -2,6 +2,8 @@
 
 Small multiplayer diep.io style arena game.
 
+[Iterator, Composite and Proxy report with UML diagrams and benchmark results](report/patterns.md)
+
 ## Requirements
 
 - .NET 10 SDK

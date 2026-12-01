@@ -21,6 +21,7 @@ public static class HudDemo
         var input = new FakeInput();
         var server = new FakeActions();
         var hud = new GameplayHudMediator(input, server);
+        CheckComposite(hud);
         var camera = new Camera { ScreenWidth = 1920, ScreenHeight = 1080 };
         var state = TankLifeState.Alive;
 
@@ -111,6 +112,36 @@ public static class HudDemo
 
         Console.WriteLine();
         Console.WriteLine($"All {_checks} checks passed.");
+    }
+
+    private static void CheckComposite(IHudMediator mediator)
+    {
+        var calls = new List<string>();
+        var front = new RecordingLeaf(mediator, "front", calls);
+        var overlays = new HudGroup(mediator);
+        overlays.Add(front);
+        overlays.Add(new RecordingLeaf(mediator, "back", calls));
+        var root = new HudGroup(mediator);
+        root.Add(overlays);
+        root.Add(new RecordingLeaf(mediator, "controls", calls));
+        root.Update(default);
+        root.Draw(null!); // The recording leaves only log the order.
+        Check(calls.SequenceEqual(["front", "back", "controls", "controls", "back", "front"]),
+            "Nested HUD groups update front-to-back and draw back-to-front");
+#if TRANSPARENT_HUD
+        HudComponent component = root;
+        component.Add(new HudGroup(mediator));
+        bool rejected = false;
+        try { front.Add(root); }
+        catch (NotSupportedException) { rejected = true; }
+        Check(rejected, "The transparent API accepts Add on a group and rejects it on a leaf");
+#endif
+    }
+
+    private sealed class RecordingLeaf(IHudMediator mediator, string name, List<string> calls) : HudComponent(mediator)
+    {
+        public override void Update(HudFrame frame) => calls.Add(name);
+        public override void Draw(IRenderBackend backend) => calls.Add(name);
     }
 
     private static void Step(string text) => Console.WriteLine("  " + text);
