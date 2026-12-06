@@ -2,6 +2,12 @@ using DeepIo.Server.Diagnostics;
 using DeepIo.Server.Net;
 using DeepIo.Server.World;
 
+if (args.Contains("--proxy-benchmark", StringComparer.Ordinal))
+{
+    ProxyBenchmark.Run();
+    return;
+}
+
 if (args.Contains("--patterns-demo", StringComparer.Ordinal))
 {
     PatternDemo.Run();

@@ -41,7 +41,7 @@ public sealed class GameWorld : IConsoleWorld
     private readonly Dictionary<string, int> _connectionToTank = new();
 
     // Cross-thread inboxes, drained at the top of each tick.
-    private readonly ConcurrentQueue<Tank> _pendingJoins = new();
+    private readonly PendingTankJoins _pendingJoins = new();
     private readonly ConcurrentQueue<string> _pendingLeaves = new();
     private readonly ConcurrentDictionary<string, InputMessage> _inputs = new();
     private readonly ConcurrentQueue<UpgradeRequest> _pendingUpgrades = new();
@@ -68,6 +68,8 @@ public sealed class GameWorld : IConsoleWorld
     // Strategy: one controller per bot, each swapping movement strategies at runtime.
     private static readonly string[] BotNames = ["Bot Alpha", "Bot Bravo", "Bot Charlie", "Bot Delta", "Bot Echo", "Bot Foxtrot"];
     private readonly List<BotBrain> _bots = new();
+    private readonly ArenaTanks _arenaTanks;
+    private readonly BotTanks _botTanks;
     private int _targetBotCount = GameConstants.BotCount;
 
     // Visitor: operations over every entity are visitor classes; the world is the object structure.
@@ -81,6 +83,8 @@ public sealed class GameWorld : IConsoleWorld
     /// <summary>Private: the only way to a world is <see cref="Instance"/>.</summary>
     private GameWorld()
     {
+        _arenaTanks = new ArenaTanks(_entities);
+        _botTanks = new BotTanks(_bots);
         _botPrototypes = new TankPrototypeRegistry(_tankAssembler);
         // The feed goes first: observers below publish follow-up events (level-ups,
         // achievements) mid-notification, and the feed should list the cause before them.
@@ -175,7 +179,7 @@ public sealed class GameWorld : IConsoleWorld
         {
             Tick = _tick,
             Entities = entities,
-            Leaderboard = _leaderboard.Current(_entities.Values.OfType<Tank>()),
+            Leaderboard = _leaderboard.Current(_arenaTanks),
             Feed = _feed.RecentLines(),
         };
     }
@@ -190,8 +194,10 @@ public sealed class GameWorld : IConsoleWorld
 
     private void DrainJoins()
     {
-        while (_pendingJoins.TryDequeue(out var tank))
+        using var joins = _pendingJoins.GetEnumerator();
+        while (joins.MoveNext())
         {
+            Tank tank = joins.Current;
             Add(tank);
             _connectionToTank[tank.ConnectionId] = tank.Id;
             _eventBus.Notify(new PlayerJoinedEvent(tank));
@@ -250,9 +256,9 @@ public sealed class GameWorld : IConsoleWorld
 
     // ---- IConsoleWorld (used by console expressions, on the game-loop thread) -----------
 
-    IReadOnlyList<Tank> IConsoleWorld.Tanks => _entities.Values.OfType<Tank>().ToList();
+    IReadOnlyList<Tank> IConsoleWorld.Tanks => _arenaTanks.ToList();
 
-    bool IConsoleWorld.IsBot(Tank tank) => _bots.Any(b => b.Tank == tank);
+    bool IConsoleWorld.IsBot(Tank tank) => _botTanks.Contains(tank);
 
     int IConsoleWorld.BotCount => _targetBotCount;
 
