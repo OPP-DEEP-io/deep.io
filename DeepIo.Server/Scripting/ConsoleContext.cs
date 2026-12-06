@@ -1,4 +1,5 @@
 using DeepIo.Server.Entities;
+using DeepIo.Server.Visitors;
 
 namespace DeepIo.Server.Scripting;
 
@@ -17,6 +18,9 @@ public interface IConsoleWorld
 
     /// <summary>Sets how many bots the arena keeps; extra bots leave, missing ones join next tick.</summary>
     void SetBotCount(int count);
+
+    /// <summary>Visitor object structure: runs <paramref name="visitor"/> over every entity (tanks, shapes, bullets).</summary>
+    void Accept(IEntityVisitor visitor);
 }
 
 /// <summary>

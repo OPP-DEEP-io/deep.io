@@ -9,7 +9,7 @@ namespace DeepIo.Server.Scripting;
 /// then evaluates. One method per grammar rule:
 /// <code>
 /// &lt;script&gt;   ::= &lt;command&gt; { ";" &lt;command&gt; }
-/// &lt;command&gt;  ::= "help" | "list" | "state" &lt;target&gt;
+/// &lt;command&gt;  ::= "help" | "list" | "stats" | "state" &lt;target&gt;
 ///              | "give" &lt;number&gt; "xp" "to" &lt;target&gt;
 ///              | "upgrade" &lt;target&gt; &lt;stat&gt; [ &lt;number&gt; ]
 ///              | "heal" &lt;target&gt; | "kill" &lt;target&gt;
@@ -60,6 +60,9 @@ public sealed class ConsoleParser
 
             case "list":
                 return new ListCommand();
+
+            case "stats":
+                return new StatsCommand();
 
             case "state":
                 return new ShowStateCommand(ParseTarget());

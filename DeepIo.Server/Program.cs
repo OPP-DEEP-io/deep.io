@@ -8,6 +8,12 @@ if (args.Contains("--patterns-demo", StringComparer.Ordinal))
     return;
 }
 
+if (args.Contains("--flyweight-benchmark", StringComparer.Ordinal))
+{
+    FlyweightBenchmark.Run();
+    return;
+}
+
 // --open-console lets players run console commands on any tank (lab demos); otherwise only
 // the server console may touch tanks other than the caller's own.
 GameWorld.Instance.OpenConsole = args.Contains("--open-console", StringComparer.Ordinal);

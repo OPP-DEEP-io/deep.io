@@ -4,6 +4,7 @@ using DeepIo.Server.Entities.Parts;
 using DeepIo.Server.Entities.States;
 using DeepIo.Server.Events;
 using DeepIo.Server.Prototypes;
+using DeepIo.Server.Visitors;
 using DeepIo.Shared;
 
 namespace DeepIo.Server.Entities;
@@ -117,6 +118,8 @@ public sealed class Tank : Entity, IPrototype<Tank>
     }
 
     public override string Kind => "tank";
+
+    public override void Accept(IEntityVisitor visitor) => visitor.VisitTank(this);
 
     public Vector2 AimVector => new(MathF.Cos(Aim), MathF.Sin(Aim));
 

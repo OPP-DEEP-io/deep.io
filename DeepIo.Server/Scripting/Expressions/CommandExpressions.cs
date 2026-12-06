@@ -1,6 +1,7 @@
 using System.Text;
 using DeepIo.Server.Commands;
 using DeepIo.Server.Entities;
+using DeepIo.Server.Visitors;
 using DeepIo.Shared;
 
 namespace DeepIo.Server.Scripting.Expressions;
@@ -164,6 +165,19 @@ public sealed class ListCommand : IExpression<string>
     public override string ToString() => "List";
 }
 
+/// <summary><c>"stats"</c>: arena summary gathered by an <see cref="ArenaStatsVisitor"/>.</summary>
+public sealed class StatsCommand : IExpression<string>
+{
+    public string Interpret(ConsoleContext context)
+    {
+        var stats = new ArenaStatsVisitor();
+        context.World.Accept(stats);
+        return stats.Report();
+    }
+
+    public override string ToString() => "Stats";
+}
+
 /// <summary><c>"bots" &lt;number&gt;</c>: how many bots the arena keeps (admin only).</summary>
 public sealed class SetBotCountCommand(IExpression<int> count) : IExpression<string>
 {
@@ -189,7 +203,7 @@ public sealed class HelpCommand : IExpression<string>
     public const string Text =
         """
         commands (join with ';'):
-          help | list | state <target>
+          help | list | stats | state <target>
           give <n> xp to <target>
           upgrade <target> <stat> [n]
           heal <target> | kill <target>

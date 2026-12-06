@@ -1,5 +1,6 @@
 using System.Numerics;
 using DeepIo.Server.Entities.Parts;
+using DeepIo.Server.Visitors;
 using DeepIo.Shared;
 
 namespace DeepIo.Server.Entities;
@@ -59,6 +60,8 @@ public sealed class Bullet : Entity
         base.Update(dt);
         Life -= dt;
     }
+
+    public override void Accept(IEntityVisitor visitor) => visitor.VisitBullet(this);
 
     protected override EntityDto CreateSnapshot() => new() { Owner = OwnerId };
 }

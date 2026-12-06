@@ -8,6 +8,7 @@ using DeepIo.Server.Events.Observers;
 using DeepIo.Server.Factories;
 using DeepIo.Server.Prototypes;
 using DeepIo.Server.Scripting;
+using DeepIo.Server.Visitors;
 using DeepIo.Shared;
 
 namespace DeepIo.Server.World;
@@ -68,8 +69,10 @@ public sealed class GameWorld : IConsoleWorld
     private static readonly string[] BotNames = ["Bot Alpha", "Bot Bravo", "Bot Charlie", "Bot Delta", "Bot Echo", "Bot Foxtrot"];
     private readonly List<BotBrain> _bots = new();
     private int _targetBotCount = GameConstants.BotCount;
-    private readonly List<Tank> _tankView = new();
-    private readonly List<Shape> _shapeView = new();
+
+    // Visitor: operations over every entity are visitor classes; the world is the object structure.
+    private readonly EntityPartitionVisitor _botView = new();
+    private readonly CleanupVisitor _cleanup = new();
 
     private int _nextId;
     private long _tick;
@@ -90,6 +93,9 @@ public sealed class GameWorld : IConsoleWorld
     public long CurrentTick => _tick;
 
     public int EntityCount => _entities.Count;
+
+    /// <summary>Visitor object structure: lets <paramref name="visitor"/> visit every entity in the arena.</summary>
+    public void Accept(IEntityVisitor visitor) => _entities.Values.VisitAll(visitor);
 
     public TankAssembler Tanks => _tankAssembler;
 
@@ -252,20 +258,17 @@ public sealed class GameWorld : IConsoleWorld
 
     void IConsoleWorld.SetBotCount(int count) => _targetBotCount = Math.Max(0, count);
 
+    void IConsoleWorld.Accept(IEntityVisitor visitor) => Accept(visitor);
+
     private void UpdateBots(float dt)
     {
         if (_bots.Count == 0) return;
 
-        _tankView.Clear();
-        _shapeView.Clear();
-        foreach (var e in _entities.Values)
-        {
-            if (e is Tank t) _tankView.Add(t);
-            else if (e is Shape s) _shapeView.Add(s);
-        }
+        _botView.Clear();
+        Accept(_botView);
 
         foreach (var bot in _bots)
-            bot.Update(dt, _tankView, _shapeView);
+            bot.Update(dt, _botView.Tanks, _botView.Shapes);
     }
 
     private void Integrate(float dt)
@@ -303,24 +306,9 @@ public sealed class GameWorld : IConsoleWorld
     // Dead tanks stay: their DeadState counts down and respawns them (State pattern).
     private void Cleanup()
     {
-        List<int>? remove = null;
-
-        foreach (var e in _entities.Values)
-        {
-            switch (e)
-            {
-                case Bullet b when b.Dead || b.Expired:
-                    (remove ??= new List<int>()).Add(b.Id);
-                    break;
-
-                case Shape s when s.Dead:
-                    (remove ??= new List<int>()).Add(s.Id);
-                    break;
-            }
-        }
-
-        if (remove is null) return;
-        foreach (var id in remove) _entities.Remove(id);
+        _cleanup.Clear();
+        Accept(_cleanup);
+        foreach (var id in _cleanup.Expired) _entities.Remove(id);
     }
 
     private void MaintainShapes()

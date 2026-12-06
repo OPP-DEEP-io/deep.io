@@ -1,5 +1,6 @@
 using System.Numerics;
 using DeepIo.Server.Events;
+using DeepIo.Server.Visitors;
 using DeepIo.Shared;
 
 namespace DeepIo.Server.Entities;
@@ -65,6 +66,12 @@ public abstract class Entity
     public void Heal(float amount) => Hp = MathF.Min(MaxHp, Hp + amount);
 
     public void Kill() => Hp = 0f;
+
+    /// <summary>
+    /// Visitor: double dispatch. Each concrete entity calls the visitor method for its own
+    /// type, so operations over the arena live in visitor classes, not in the entities.
+    /// </summary>
+    public abstract void Accept(IEntityVisitor visitor);
 
     /// <summary>Template Method: projects type-specific fields, then fills in the common fields.</summary>
     public EntityDto ToDto() => CreateSnapshot() with
