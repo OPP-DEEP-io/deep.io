@@ -56,6 +56,11 @@ public abstract class HudComponent
     public abstract void Update(HudFrame frame);
 
     public virtual void Draw(IRenderBackend backend) { }
+
+#if TRANSPARENT_HUD
+    public virtual void Add(HudComponent child) =>
+        throw new NotSupportedException("A HUD leaf cannot contain children.");
+#endif
 }
 
 /// <summary>
@@ -72,6 +77,7 @@ public abstract class HudComponent
 public sealed class GameplayHudMediator : IHudMediator
 {
     private readonly IGameActions _actions;
+    private readonly HudGroup _root;
 
     public GameplayHudMediator(IInputSource input, IGameActions actions)
     {
@@ -81,6 +87,15 @@ public sealed class GameplayHudMediator : IHudMediator
         DeathOverlay = new DeathOverlay(this);
         UpgradeHotkeys = new UpgradeHotkeys(this, input, actions);
         TankInput = new TankInputComponent(this, input, actions);
+
+        var overlays = new HudGroup(this);
+        overlays.Add(ConsolePanel);
+        overlays.Add(DeathOverlay);
+        _root = new HudGroup(this);
+        _root.Add(LeaveHotkey);
+        _root.Add(overlays);
+        _root.Add(UpgradeHotkeys);
+        _root.Add(TankInput);
     }
 
     public LeaveHotkey LeaveHotkey { get; }
@@ -96,21 +111,13 @@ public sealed class GameplayHudMediator : IHudMediator
     /// </summary>
     public void Update(HudFrame frame)
     {
-        LeaveHotkey.Update(frame);
-        ConsolePanel.Update(frame);
-        DeathOverlay.Update(frame);
-        UpgradeHotkeys.Update(frame);
-        TankInput.Update(frame);
+        _root.Update(frame);
 
         while (_actions.TryTakeConsoleOutput(out string text))
             ConsolePanel.AppendLine(text);
     }
 
-    public void Draw(IRenderBackend backend)
-    {
-        DeathOverlay.Draw(backend);
-        ConsolePanel.Draw(backend);
-    }
+    public void Draw(IRenderBackend backend) => _root.Draw(backend);
 
     public void Notify(HudComponent sender, HudEvent hudEvent)
     {
