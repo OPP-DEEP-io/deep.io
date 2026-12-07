@@ -28,38 +28,105 @@ public static class FlyweightBenchmark
 
     public static void Run()
     {
-        Console.WriteLine("FLYWEIGHT BENCHMARK (shapes with vs. without a shared ShapeType)");
-        Console.WriteLine($".NET {Environment.Version}, {(GCSettings.IsServerGC ? "server" : "workstation")} GC, " +
-                          $"{Environment.ProcessorCount} logical CPUs, Release={IsRelease()}");
-        Console.WriteLine($"Each timing is the best of {Repeats} runs; hit test = {Queries:N0} bullet-vs-shape queries.");
+        Run(markdown: false);
+    }
+
+    /// <param name="markdown">true prints a Markdown table (for the report), false an aligned console table.</param>
+    public static void Run(bool markdown)
+    {
+        Console.WriteLine("FLYWEIGHT BENCHMARK - shapes with vs. without a shared ShapeType");
+        Console.WriteLine($"  .NET {Environment.Version}, {(GCSettings.IsServerGC ? "server" : "workstation")} GC, " +
+                          $"{Environment.ProcessorCount} logical CPUs, {(IsRelease() ? "Release" : "DEBUG (numbers not meaningful)")} build");
+        Console.WriteLine($"  Timings are the best of {Repeats} runs. Hit test = {Queries:N0} bullet-vs-shape queries, " +
+                          "update = 100 ticks over every shape.");
         Console.WriteLine();
 
         // Warm up the JIT on both code paths before measuring anything.
         Measure(2_000, flyweight: true);
         Measure(2_000, flyweight: false);
 
-        Console.WriteLine("| Shapes | Variant | Retained memory | Bytes / shape | Allocated | Intrinsic objects | Create (ms) | Hit test (ms) | Update x100 (ms) |");
-        Console.WriteLine("|---:|---|---:|---:|---:|---:|---:|---:|---:|");
+        var table = new Table(
+            ("Shapes", Align.Right), ("Variant", Align.Left), ("Retained", Align.Right), ("B/shape", Align.Right),
+            ("Allocated", Align.Right), ("Intrinsic obj.", Align.Right), ("Create ms", Align.Right),
+            ("Hit test ms", Align.Right), ("Update ms", Align.Right));
+
         foreach (int n in Sizes)
         {
+            if (!Console.IsOutputRedirected) Console.Write($"  measuring {n:N0} shapes...\r");
             Result without = Measure(n, flyweight: false);
             Result with = Measure(n, flyweight: true);
-            Print(n, "Without Flyweight", without);
-            Print(n, "With Flyweight", with);
-            Console.WriteLine($"|  | **Saving** | **{Percent(without.Retained, with.Retained)}** | " +
-                              $"{without.BytesPerShape - with.BytesPerShape:F1} B | {Percent(without.Allocated, with.Allocated)} | | " +
-                              $"{Speedup(without.CreateMs, with.CreateMs)} | {Speedup(without.HitMs, with.HitMs)} | {Speedup(without.UpdateMs, with.UpdateMs)} |");
-        }
 
+            if (table.RowCount > 0) table.AddSeparator();
+            table.AddRow(Row($"{n:N0}", "Without Flyweight", without));
+            table.AddRow(Row("", "With Flyweight", with));
+            table.AddRow("", "Saving",
+                Percent(without.Retained, with.Retained),
+                $"-{without.BytesPerShape - with.BytesPerShape:F1}",
+                Percent(without.Allocated, with.Allocated),
+                "",
+                Speedup(without.CreateMs, with.CreateMs),
+                Speedup(without.HitMs, with.HitMs),
+                Speedup(without.UpdateMs, with.UpdateMs));
+        }
+        if (!Console.IsOutputRedirected) Console.Write(new string(' ', 40) + "\r");
+
+        table.Print(markdown);
         Console.WriteLine();
+        Console.WriteLine("  Saving: memory columns show how much less the Flyweight variant uses,");
+        Console.WriteLine("          time columns show how many times faster it is (x2.00 = twice as fast).");
+        Console.WriteLine();
+
         Result live = Measure(GameConstants.TargetShapeCount, flyweight: true);
         Result liveNaive = Measure(GameConstants.TargetShapeCount, flyweight: false);
         // Too few objects for GetTotalMemory to resolve, so the exact per-thread allocation counter is used here.
-        Console.WriteLine($"Arena as configured ({GameConstants.TargetShapeCount} shapes): allocated " +
+        Console.WriteLine($"  Arena as configured ({GameConstants.TargetShapeCount} shapes): allocated " +
                           $"{liveNaive.Allocated:N0} B without vs {live.Allocated:N0} B with Flyweight " +
                           $"({Percent(liveNaive.Allocated, live.Allocated)}).");
-        Console.WriteLine($"Flyweights in the shared pool: {ShapeTypeFactory.Shared.Count} " +
+        Console.WriteLine($"  Flyweights in the shared pool: {ShapeTypeFactory.Shared.Count} " +
                           $"({string.Join(", ", ShapeTypeFactory.Shared.All.OrderBy(t => t.Kind).Select(t => t.Name))}).");
+    }
+
+    private static string[] Row(string shapes, string variant, Result r) =>
+    [
+        shapes, variant, Kb(r.Retained), $"{r.BytesPerShape:F1}", Kb(r.Allocated),
+        $"{r.IntrinsicObjects:N0}", $"{r.CreateMs:F2}", $"{r.HitMs:F1}", $"{r.UpdateMs:F1}",
+    ];
+
+    private enum Align { Left, Right }
+
+    /// <summary>Minimal text table: column widths follow the widest cell, separators between groups.</summary>
+    private sealed class Table(params (string Title, Align Align)[] columns)
+    {
+        private readonly List<string[]?> _rows = [];   // null = group separator
+
+        public int RowCount => _rows.Count;
+        public void AddRow(params string[] cells) => _rows.Add(cells);
+        public void AddSeparator() => _rows.Add(null);
+
+        public void Print(bool markdown)
+        {
+            if (markdown)
+            {
+                Console.WriteLine("| " + string.Join(" | ", columns.Select(c => c.Title)) + " |");
+                Console.WriteLine("|" + string.Join("|", columns.Select(c => c.Align == Align.Right ? "---:" : "---")) + "|");
+                foreach (string[]? row in _rows)
+                    if (row is not null)
+                        Console.WriteLine("| " + string.Join(" | ", row) + " |");
+                return;
+            }
+
+            int[] widths = columns.Select((c, i) =>
+                Math.Max(c.Title.Length, _rows.Where(r => r is not null).Max(r => r![i].Length))).ToArray();
+            string rule = "  " + string.Join("  ", widths.Select(w => new string('-', w)));
+
+            Console.WriteLine(Format(columns.Select(c => c.Title).ToArray()));
+            Console.WriteLine(rule);
+            foreach (string[]? row in _rows)
+                Console.WriteLine(row is null ? rule : Format(row));
+
+            string Format(string[] cells) => "  " + string.Join("  ", cells.Select((cell, i) =>
+                columns[i].Align == Align.Right ? cell.PadLeft(widths[i]) : cell.PadRight(widths[i])));
+        }
     }
 
     private readonly record struct Result(long Retained, long Allocated, int IntrinsicObjects,
@@ -146,10 +213,6 @@ public static class FlyweightBenchmark
         sw.Stop();
         return sw.Elapsed.TotalMilliseconds;
     }
-
-    private static void Print(int n, string variant, Result r) =>
-        Console.WriteLine($"| {n:N0} | {variant} | {Kb(r.Retained)} | {r.BytesPerShape:F1} | {Kb(r.Allocated)} | " +
-                          $"{r.IntrinsicObjects:N0} | {r.CreateMs:F2} | {r.HitMs:F1} | {r.UpdateMs:F1} |");
 
     private static string Kb(long bytes) => bytes >= 1024 * 1024
         ? $"{bytes / 1024d / 1024d:F2} MB"

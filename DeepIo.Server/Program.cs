@@ -16,7 +16,8 @@ if (args.Contains("--patterns-demo", StringComparer.Ordinal))
 
 if (args.Contains("--flyweight-benchmark", StringComparer.Ordinal))
 {
-    FlyweightBenchmark.Run();
+    // --markdown prints the results as a Markdown table, ready to paste into the report.
+    FlyweightBenchmark.Run(markdown: args.Contains("--markdown", StringComparer.Ordinal));
     return;
 }
 
