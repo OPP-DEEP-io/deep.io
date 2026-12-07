@@ -73,7 +73,7 @@ public sealed class GameWorld : IConsoleWorld
     private int _targetBotCount = GameConstants.BotCount;
 
     // Visitor: operations over every entity are visitor classes; the world is the object structure.
-    private readonly EntityPartitionVisitor _botView = new();
+    private readonly EntityPartitionVisitor _partition = new();
     private readonly CleanupVisitor _cleanup = new();
 
     private int _nextId;
@@ -270,11 +270,11 @@ public sealed class GameWorld : IConsoleWorld
     {
         if (_bots.Count == 0) return;
 
-        _botView.Clear();
-        Accept(_botView);
+        _partition.Clear();
+        Accept(_partition);
 
         foreach (var bot in _bots)
-            bot.Update(dt, _botView.Tanks, _botView.Shapes);
+            bot.Update(dt, _partition.Tanks, _partition.Shapes);
     }
 
     private void Integrate(float dt)
@@ -319,9 +319,10 @@ public sealed class GameWorld : IConsoleWorld
 
     private void MaintainShapes()
     {
-        int count = 0;
-        foreach (var e in _entities.Values)
-            if (e is Shape) count++;
+        // Visitor: re-partition after Cleanup so destroyed shapes are no longer counted.
+        _partition.Clear();
+        Accept(_partition);
+        int count = _partition.Shapes.Count;
 
         for (; count < GameConstants.TargetShapeCount; count++)
         {
