@@ -1,4 +1,5 @@
 using DeepIo.Server.Entities;
+using DeepIo.Server.Visitors;
 
 namespace DeepIo.Server.Combat;
 
@@ -9,33 +10,22 @@ namespace DeepIo.Server.Combat;
 /// </summary>
 public sealed class CollisionResolver
 {
-    // Reused every tick to avoid re-allocating the typed views (brute force, fine for prototype counts).
-    private readonly List<Bullet> _bullets = new();
-    private readonly List<Shape> _shapes = new();
-    private readonly List<Tank> _tanks = new();
+    // Visitor: sorts the arena into typed views. Reused every tick to avoid re-allocating
+    // them (brute force, fine for prototype counts).
+    private readonly EntityPartitionVisitor _partition = new();
+    private List<Bullet> _bullets => _partition.Bullets;
+    private List<Shape> _shapes => _partition.Shapes;
+    private List<Tank> _tanks => _partition.Tanks;
 
     public void Resolve(IReadOnlyDictionary<int, Entity> entities, float dt)
     {
-        Partition(entities.Values);
+        _partition.Clear();
+        entities.Values.VisitAll(_partition);
 
         foreach (Bullet bullet in _bullets)
             ResolveBullet(bullet, entities.GetValueOrDefault(bullet.OwnerId));
 
         ResolveRamming(dt);
-    }
-
-    private void Partition(IEnumerable<Entity> entities)
-    {
-        _bullets.Clear();
-        _shapes.Clear();
-        _tanks.Clear();
-
-        foreach (Entity e in entities)
-        {
-            if (e is Bullet b) _bullets.Add(b);
-            else if (e is Shape s) _shapes.Add(s);
-            else if (e is Tank t) _tanks.Add(t);
-        }
     }
 
     /// <summary>At most one hit per bullet per tick; a penetrating round carries on next tick.</summary>
@@ -46,7 +36,10 @@ public sealed class CollisionResolver
         foreach (Shape shape in _shapes)
         {
             if (shape.Dead || bullet.HasHit(shape.Id)) continue;
-            if (!Collision.CirclesOverlap(bullet.Position, bullet.Radius, shape.Position, shape.Radius))
+            // Broad phase: cheap circle test. Narrow phase: the shared flyweight outline placed
+            // at this shape's own position and rotation, so a round that passes a corner misses.
+            if (!Collision.CirclesOverlap(bullet.Position, bullet.Radius, shape.Position, shape.Radius) ||
+                !shape.OverlapsCircle(bullet.Position, bullet.Radius))
                 continue;
 
             shape.ApplyDamage(bullet.Damage, owner);

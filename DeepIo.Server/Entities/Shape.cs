@@ -1,3 +1,5 @@
+using DeepIo.Server.Entities.Flyweights;
+using DeepIo.Server.Visitors;
 using DeepIo.Shared;
 
 namespace DeepIo.Server.Entities;
@@ -8,21 +10,42 @@ namespace DeepIo.Server.Entities;
 /// The concrete polygons (<see cref="SquareShape"/>, <see cref="TriangleShape"/>,
 /// <see cref="PentagonShape"/>) are never constructed by the simulation directly: each one is
 /// produced by its own <c>ShapeFactory</c> subclass.
+///
+/// FLYWEIGHT client: everything that is the same for every polygon of one kind (radius, max
+/// HP, XP bounty, spin limits, outline geometry) lives in the shared <see cref="Type"/>.
+/// A shape stores only its extrinsic state: id, position, hp, rotation and spin speed.
 /// </summary>
 public abstract class Shape : Entity
 {
+    protected Shape(ShapeType type)
+    {
+        Type = type;
+        Radius = type.Radius;
+        MaxHp = type.MaxHp;
+        Hp = type.MaxHp;
+    }
+
+    /// <summary>The shared intrinsic state (one instance per polygon kind).</summary>
+    public ShapeType Type { get; }
+
     public float Rotation;    // radians, for visual spin
     public float SpinSpeed;   // radians / second
 
     public override string Kind => "shape";
 
     /// <summary>Which polygon this is, for the client's renderer.</summary>
-    public abstract ShapeKind PolygonKind { get; }
+    public ShapeKind PolygonKind => Type.Kind;
 
     /// <summary>Score awarded to whoever lands the killing blow.</summary>
-    public abstract int XpValue { get; }
+    public int XpValue => Type.XpValue;
 
-    public override void Update(float dt) => Rotation += SpinSpeed * dt;
+    public override void Update(float dt) => Rotation += SpinSpeed * Type.SpinFactor * dt;
+
+    /// <summary>Polygon-accurate overlap: the flyweight's outline placed at this shape's position and rotation.</summary>
+    public bool OverlapsCircle(System.Numerics.Vector2 center, float radius) =>
+        Type.OverlapsCircle(Position, Rotation, center, radius);
+
+    public override void Accept(IEntityVisitor visitor) => visitor.VisitShape(this);
 
     protected sealed override EntityDto CreateSnapshot() => new()
     {
@@ -32,25 +55,10 @@ public abstract class Shape : Entity
 }
 
 /// <summary>The common filler polygon: cheap, plentiful, low reward.</summary>
-public sealed class SquareShape : Shape
-{
-    public override ShapeKind PolygonKind => ShapeKind.Square;
-    public override int XpValue => 10;
-}
+public sealed class SquareShape(ShapeType type) : Shape(type);
 
 /// <summary>Middle tier: tougher than a square and worth more than twice as much.</summary>
-public sealed class TriangleShape : Shape
-{
-    public override ShapeKind PolygonKind => ShapeKind.Triangle;
-    public override int XpValue => 25;
-}
+public sealed class TriangleShape(ShapeType type) : Shape(type);
 
-/// <summary>Rare, heavy polygon. Spins slowly and pays out a large bounty.</summary>
-public sealed class PentagonShape : Shape
-{
-    public override ShapeKind PolygonKind => ShapeKind.Pentagon;
-    public override int XpValue => 130;
-
-    /// <summary>Pentagons are massive, so they drift at a fraction of the spin they are given.</summary>
-    public override void Update(float dt) => Rotation += SpinSpeed * 0.5f * dt;
-}
+/// <summary>Rare, heavy polygon. Spins slowly (see <see cref="ShapeType.SpinFactor"/>) and pays out a large bounty.</summary>
+public sealed class PentagonShape(ShapeType type) : Shape(type);

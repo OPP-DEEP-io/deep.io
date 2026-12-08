@@ -14,6 +14,13 @@ if (args.Contains("--patterns-demo", StringComparer.Ordinal))
     return;
 }
 
+if (args.Contains("--flyweight-benchmark", StringComparer.Ordinal))
+{
+    // --markdown prints the results as a Markdown table, ready to paste into the report.
+    FlyweightBenchmark.Run(markdown: args.Contains("--markdown", StringComparer.Ordinal));
+    return;
+}
+
 // --open-console lets players run console commands on any tank (lab demos); otherwise only
 // the server console may touch tanks other than the caller's own.
 GameWorld.Instance.OpenConsole = args.Contains("--open-console", StringComparer.Ordinal);

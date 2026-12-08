@@ -8,12 +8,14 @@ using DeepIo.Server.Builders;
 using DeepIo.Server.Commands;
 using DeepIo.Server.Combat;
 using DeepIo.Server.Entities;
+using DeepIo.Server.Entities.Flyweights;
 using DeepIo.Server.Entities.Parts;
 using DeepIo.Server.Entities.States;
 using DeepIo.Server.Events;
 using DeepIo.Server.Factories;
 using DeepIo.Server.Prototypes;
 using DeepIo.Server.Scripting;
+using DeepIo.Server.Visitors;
 using DeepIo.Server.World;
 using DeepIo.Shared;
 
@@ -36,6 +38,8 @@ public static class PatternDemo
         DemonstrateSnapshots(assembler);
         DemonstrateInputChain(assembler);
         DemonstrateUpgradeUndo(assembler);
+        DemonstrateFlyweight();
+        DemonstrateVisitor(assembler);
         Console.WriteLine();
         Console.WriteLine($"All {_checks} checks passed.");
     }
@@ -143,6 +147,90 @@ public static class PatternDemo
         PlayerInputChain.Apply(tank, input with { MoveY = 0f, Aim = 0f, Fire = false });
         Check(tank.MoveDir == Vector2.UnitY && tank.Aim == 1f && tank.Firing && tank.InputHistory.Count == 3,
             "The sequence handler stops a duplicate before it changes the tank");
+    }
+
+    private static void DemonstrateFlyweight()
+    {
+        Console.WriteLine();
+        Console.WriteLine("FLYWEIGHT: shapes share one ShapeType per polygon kind");
+        var types = new ShapeTypeFactory();
+        var spawner = new ShapeSpawner(new ShapeFactory[]
+        {
+            new SquareFactory(types), new TriangleFactory(types), new PentagonFactory(types),
+        });
+        var rng = new Random(7);
+        var shapes = new List<Shape>();
+        for (int i = 0; i < 300; i++)
+            shapes.Add(spawner.Spawn(i, new Vector2(i, -i), rng));
+
+        int distinct = shapes.Select(s => s.Type).Distinct(ReferenceEqualityComparer.Instance).Count();
+        Console.WriteLine($"  300 shapes -> {distinct} flyweights, constructed {types.CreatedCount} times");
+        foreach (ShapeType type in types.All.OrderBy(t => t.Kind))
+            Console.WriteLine($"    {type}: {shapes.Count(s => s.Type == type)} shapes");
+        Check(distinct == 3 && types.Count == 3 && types.CreatedCount == 3,
+            "Three polygon kinds need exactly three flyweights");
+        Check(shapes.Where(s => s.PolygonKind == ShapeKind.Square).All(s => ReferenceEquals(s.Type, types.Get(ShapeKind.Square))),
+            "Every square points at the same intrinsic state");
+        Check(shapes[0].Position != shapes[1].Position && shapes.Select(s => s.Rotation).Distinct().Count() > 1,
+            "Position and rotation stay extrinsic (per shape)");
+        Check(types.Get(ShapeKind.Square).XpValue == 10 && types.Get(ShapeKind.Triangle).XpValue == 25 &&
+              types.Get(ShapeKind.Pentagon).XpValue == 130, "Bounties moved into the flyweights unchanged");
+
+        // Square, circumradius 18, vertices on the axes: (12, 12) is inside its bounding circle
+        // but outside the diamond's edge. Turned by 45 degrees the same point is inside.
+        Shape square = new SquareFactory(types).Create(1, Vector2.Zero, rng);
+        square.Rotation = 0f;
+        var probe = new Vector2(12f, 12f);
+        Check(Collision.CirclesOverlap(square.Position, square.Radius, probe, 1f) && !square.OverlapsCircle(probe, 1f),
+            "The shared outline rejects a hit the bounding circle would accept");
+        square.Rotation = MathF.PI / 4f;
+        Check(square.OverlapsCircle(probe, 1f), "The same outline, rotated by extrinsic state, accepts it");
+
+        Shape pentagon = new PentagonFactory(types).Create(2, Vector2.Zero, rng);
+        pentagon.Rotation = 0f;
+        pentagon.SpinSpeed = 1f;
+        pentagon.Update(1f);
+        Check(MathF.Abs(pentagon.Rotation - 0.5f) < 1e-5f, "Pentagons still spin at half speed (SpinFactor)");
+    }
+
+    private static void DemonstrateVisitor(TankAssembler assembler)
+    {
+        Console.WriteLine();
+        Console.WriteLine("VISITOR: partition, cleanup, kill reward and arena stats over one entity hierarchy");
+        var world = new FakeConsoleWorld();
+        var bus = new GameEventBus();
+        Tank hunter = world.AddPlayer(assembler.Assemble(60, "v1", "Hunter", TankArchetype.MachineGun, Vector2.Zero), bus);
+        Tank prey = world.AddBot(assembler.AssembleBot(61, "bot:61", "Prey", TankArchetype.Basic, Vector2.One), bus);
+        var spawner = new ShapeSpawner();
+        var rng = new Random(3);
+        Shape square = world.Add(spawner.Spawn(ShapeKind.Square, 62, Vector2.Zero, rng));
+        Shape pentagon = world.Add(spawner.Spawn(ShapeKind.Pentagon, 63, Vector2.Zero, rng));
+        Bullet live = world.Add(Bullet.FromSpec(64, hunter, 0f));
+        Bullet old = world.Add(Bullet.FromSpec(65, hunter, 0f));
+        old.Life = 0f;
+
+        var partition = new EntityPartitionVisitor();
+        world.Accept(partition);
+        Check(partition.Tanks.Count == 2 && partition.Shapes.Count == 2 && partition.Bullets.Count == 2,
+            "EntityPartitionVisitor sorts entities by type without type checks");
+
+        square.Kill();
+        prey.ForceKill();
+        var cleanup = new CleanupVisitor();
+        world.Accept(cleanup);
+        Console.WriteLine($"  cleanup removes: {string.Join(", ", cleanup.Expired.Select(id => "#" + id))}");
+        Check(cleanup.Expired.Order().SequenceEqual(new[] { 62, 65 }),
+            "CleanupVisitor removes the dead shape and the expired bullet, but keeps the dead tank");
+
+        var rewards = new KillRewardVisitor();
+        Check(rewards.RewardFor(square) == 10 && rewards.RewardFor(pentagon) == 130 &&
+              rewards.RewardFor(prey) == KillRewardVisitor.TankKillXp && rewards.RewardFor(live) == 0,
+            "KillRewardVisitor prices each element type");
+
+        string stats = new ConsoleInterpreter().Execute("stats", new ConsoleContext(world, hunter, isAdmin: false));
+        Console.WriteLine("  > stats\n  " + stats.Replace("\n", "\n  "));
+        Check(stats.Contains("tanks 2") && stats.Contains("Square 1") && stats.Contains("xp on map: 130"),
+            "ArenaStatsVisitor powers the console 'stats' command");
     }
 
     private static void DemonstrateUpgradeUndo(TankAssembler assembler)
@@ -310,6 +398,7 @@ public static class PatternDemo
     {
         private readonly List<Tank> _tanks = new();
         private readonly HashSet<Tank> _bots = new();
+        private readonly List<Entity> _others = new();
 
         public IReadOnlyList<Tank> Tanks => _tanks;
 
@@ -318,6 +407,18 @@ public static class PatternDemo
         public bool IsBot(Tank tank) => _bots.Contains(tank);
 
         public void SetBotCount(int count) => BotCount = count;
+
+        public void Accept(IEntityVisitor visitor)
+        {
+            _tanks.VisitAll(visitor);
+            _others.VisitAll(visitor);
+        }
+
+        public T Add<T>(T entity) where T : Entity
+        {
+            _others.Add(entity);
+            return entity;
+        }
 
         public Tank AddPlayer(Tank tank, IGameSubject bus)
         {
